@@ -17,8 +17,6 @@ $dir = "$env:USERPROFILE\chomp-setup"; New-Item -ItemType Directory -Force -Path
 
 Add `-DisablePrinting` or `-DisableBluetooth` to the last command if you want those too. Reboot when it finishes. The details are below.
 
-## What it does
-
 Optimize-Windows.ps1 uninstalls and reconfigures a new Windows 11 machine to remove things that bog it down. It is meant for low-resource development and gaming machines.
 
 ## What it changes
