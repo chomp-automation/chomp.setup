@@ -1,5 +1,24 @@
 # Optimize-Windows.ps1
 
+## TL;DR
+
+Requirements:
+
+- Windows 11, with Windows PowerShell 5.1 (included by default).
+- A PowerShell window opened as **Administrator** (right-click Start, then Terminal (Admin) or Windows PowerShell (Admin)).
+- Internet access, to download the script from GitHub.
+- Tamper Protection turned off in Windows Security, if you want the Defender changes to apply.
+
+Paste this into the elevated PowerShell window. It downloads the script to `%USERPROFILE%\chomp-setup`, so the backup file stays with it, and runs it:
+
+```powershell
+$dir = "$env:USERPROFILE\chomp-setup"; New-Item -ItemType Directory -Force -Path $dir | Out-Null; irm https://raw.githubusercontent.com/chomp-automation/chomp.setup/main/windows/powershell/Optimize-Windows.ps1 -OutFile "$dir\Optimize-Windows.ps1"; powershell -ExecutionPolicy Bypass -File "$dir\Optimize-Windows.ps1"
+```
+
+Add `-DisablePrinting` or `-DisableBluetooth` to the last command if you want those too. Reboot when it finishes. The details are below.
+
+## What it does
+
 Optimize-Windows.ps1 uninstalls and reconfigures a new Windows 11 machine to remove things that bog it down. It is meant for low-resource development and gaming machines.
 
 ## What it changes
