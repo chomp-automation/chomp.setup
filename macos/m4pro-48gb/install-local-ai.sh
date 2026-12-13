@@ -1,0 +1,118 @@
+#!/bin/bash
+# Local Qwen4 coding workstation for Apple Silicon. Review before running.
+set -euo pipefail
+MODEL=Qwen4-35B-A3B-oQ4e-mtp
+ROOT="$HOME/.omlx"
+TOOLS="$HOME/.local/share/qwen-local"
+PORT=${LOCAL_AI_PORT:-8000}
+export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
+fail(){ echo "ERROR: $*" >&2; exit 1; }
+step(){ printf '\n==> %s\n' "$*"; }
+[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail 'Run natively on an Apple Silicon Mac (not Rosetta).'
+[[ $EUID != 0 ]] || fail 'Run as your regular user, not sudo.'
+[[ "$PORT" =~ ^[0-9]+$ ]] && (( PORT > 1023 && PORT < 65536 )) || fail 'Invalid port.'
+[[ $(sw_vers -productVersion | cut -d. -f1) -ge 15 ]] || fail 'oMLX requires macOS 15 (Sequoia) or newer.'
+[[ $(sysctl -n hw.memsize) -ge 45000000000 ]] || fail 'This configuration targets at least 48 GB RAM.'
+# Fail fast, before any long installs or downloads.
+if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  fail "Port $PORT is already in use. Stop the existing server or rerun with LOCAL_AI_PORT=8001."
+fi
+# Do not edit oMLX settings while another instance might write them.
+if pgrep -f '[o]mlx serve' >/dev/null 2>&1; then fail 'Stop the existing oMLX server before continuing.'; fi
+mkdir -p "$ROOT/models" "$ROOT/cache" "$TOOLS" "$HOME/.local/bin"
+FREE=$(df -Pk "$ROOT" | awk 'NR==2 {print $4}')
+[[ $FREE -ge 100000000 ]] || fail 'Keep at least 100 GB free before installing (150 GB recommended).'
+if ! xcode-select -p >/dev/null 2>&1; then
+  xcode-select --install || true
+  fail 'Finish the Apple Command Line Tools installation, then rerun this script.'
+fi
+if ! command -v brew >/dev/null; then
+  step 'Installing Homebrew (may request administrator password)'
+  TMP=$(mktemp)
+  curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh -o "$TMP"
+  /bin/bash "$TMP"
+  rm -f "$TMP"
+fi
+eval "$(brew shellenv)"
+step 'Installing inference engine and developer tools'
+brew update
+brew tap jundot/omlx https://github.com/jundot/omlx
+brew install jundot/omlx/omlx
+brew upgrade jundot/omlx/omlx
+brew install opencode uv node jq ripgrep fd git gh tree-sitter
+brew upgrade opencode
+for pkg in semgrep gitleaks trivy; do
+  brew install "$pkg" || echo "WARNING: optional tool $pkg failed to install."
+done
+step 'Downloading model (resumes on rerun)'
+uvx --from huggingface_hub hf download "mlx-community/$MODEL" --local-dir "$ROOT/models/$MODEL"
+step 'Preparing MCP tools'
+uv tool install --from git+https://github.com/oraios/serena serena || echo 'WARNING: Serena install failed; retry with uv tool install.'
+mkdir -p "$TOOLS/playwright"
+npm install --prefix "$TOOLS/playwright" @playwright/mcp || echo 'WARNING: Playwright MCP install failed.'
+step 'Re-checking for an existing server'
+if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  fail "Port $PORT is already in use. Stop the existing server or rerun with LOCAL_AI_PORT=8001."
+fi
+if pgrep -f '[o]mlx serve' >/dev/null 2>&1; then fail 'Stop the existing oMLX server before continuing.'; fi
+# Config, launchers and logs written from here on are private to this user.
+umask 077
+step 'Writing model settings (backing up existing file)'
+export MODEL ROOT TOOLS PORT
+uv run --no-project --python 3.12 python - <<'PY'
+import json, os, pathlib, shutil, time
+p=pathlib.Path(os.environ['ROOT'])/'model_settings.json'
+d=json.loads(p.read_text()) if p.exists() else {'version':4,'models':{}}
+if p.exists(): shutil.copy2(p, p.with_name(p.name+'.bak.'+str(time.time_ns())))
+m=d.setdefault('models',{}).setdefault(os.environ['MODEL'],{})
+m.update(qwen4_ple_ssd_offload=True, max_context_window=65536, max_tokens=8192, mtp_enabled=True, vlm_mtp_enabled=False, dflash_enabled=False, specprefill_enabled=False, moe_expert_offload_enabled=False, trust_remote_code=False)
+t=p.with_suffix('.tmp'); t.write_text(json.dumps(d,indent=2)+'\n'); t.replace(p)
+PY
+step 'Creating dedicated OpenCode configuration and launch commands'
+uv run --no-project --python 3.12 python - <<'PY'
+import json, os, pathlib
+p=pathlib.Path(os.environ['TOOLS'])/'opencode.json'
+d={'$schema':'https://opencode.ai/config.json','model':'qwenlocal/qwen4','providers':{'qwenlocal':{'name':'Local oMLX','package':'@opencode/ai/providers/openai-compatible','settings':{'baseURL':f"http://127.0.0.1:{os.environ['PORT']}/v1"},'models':{'qwen4':{'modelID':os.environ['MODEL'],'name':'Qwen4 local','capabilities':{'tools':True,'input':['text'],'output':['text']},'limit':{'context':65536,'output':8192}}}}},'compaction':{'auto':True},'mcp':{'servers':{'serena':{'type':'local','command':['serena','start-mcp-server','--context','agent','--project-from-cwd'],'disabled':True},'playwright':{'type':'local','command':[str(p.parent/'playwright/node_modules/.bin/playwright-mcp')],'disabled':True},'context7':{'type':'remote','url':'https://mcp.context7.com/mcp','disabled':True}}}}
+p.write_text(json.dumps(d,indent=2)+'\n')
+PY
+cat > "$HOME/.local/bin/qwen-server" <<SCRIPT
+#!/bin/bash
+set -euo pipefail
+export PATH="/opt/homebrew/bin:\$HOME/.local/bin:\$PATH"
+exec omlx serve --model-dir "\$HOME/.omlx/models" --host 127.0.0.1 --port $PORT --paged-ssd-cache-dir "\$HOME/.omlx/cache" --paged-ssd-cache-max-size 50GB --max-concurrent-requests 1
+SCRIPT
+cat > "$HOME/.local/bin/qwen-code" <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
+export OPENCODE_CONFIG="$HOME/.local/share/qwen-local/opencode.json"
+exec opencode --model qwenlocal/qwen4 "$@"
+SCRIPT
+chmod 700 "$HOME/.local/bin/qwen-server" "$HOME/.local/bin/qwen-code"
+step 'Starting temporary inference server for validation'
+LOG="$TOOLS/server.log"
+"$HOME/.local/bin/qwen-server" > "$LOG" 2>&1 &
+PID=$!
+trap 'kill "$PID" 2>/dev/null || true' EXIT
+URL="http://127.0.0.1:$PORT/v1"
+READY=0
+for i in $(seq 1 120); do
+  kill -0 "$PID" 2>/dev/null || { tail -40 "$LOG"; fail 'oMLX exited.'; }
+  if curl -fsS --max-time 3 "$URL/models" > "$TOOLS/models.json" 2>/dev/null; then READY=1; break; fi
+  sleep 2
+done
+[[ $READY == 1 ]] || fail "Server did not start. See $LOG"
+jq -e --arg model "$MODEL" '.data | any(.id == $model)' "$TOOLS/models.json" >/dev/null || fail "Model ID not advertised; inspect $TOOLS/models.json"
+step 'Testing actual generation (first load may be slow)'
+BODY=$(jq -nc --arg model "$MODEL" '{model:$model,messages:[{role:"user",content:"Reply with the single word READY."}],max_tokens:256,temperature:0,reasoning_effort:"off"}')
+curl -fsS --max-time 900 "$URL/chat/completions" -H 'Content-Type: application/json' -d "$BODY" > "$TOOLS/smoke.json" || fail "Inference failed. See $LOG"
+jq -e '.choices[0].message.content | strings | select(length > 0)' "$TOOLS/smoke.json" || fail 'No generated text; inspect smoke.json and server.log.'
+step 'Testing tool-call support'
+BODY=$(jq -nc --arg model "$MODEL" '{model:$model,messages:[{role:"user",content:"Call the get_status tool now."}],tools:[{type:"function",function:{name:"get_status",description:"Get status",parameters:{type:"object",properties:{},required:[]}}}],tool_choice:"auto",max_tokens:512,reasoning_effort:"off"}')
+if curl -fsS --max-time 300 "$URL/chat/completions" -H 'Content-Type: application/json' -d "$BODY" > "$TOOLS/tool-test.json" && jq -e '.choices[0].message.tool_calls | length > 0' "$TOOLS/tool-test.json" >/dev/null; then
+  echo 'Tool-call test passed.'
+else
+  echo "WARNING: structured tool call not confirmed. Review $TOOLS/tool-test.json and server.log before agentic use."
+fi
+step 'Installation complete (temporary server stops on exit)'
+printf '%s\n' 'Terminal 1: ~/.local/bin/qwen-server' 'Terminal 2: cd /path/to/repo && ~/.local/bin/qwen-code' "MCP tools are configured but disabled; enable selected ones in $TOOLS/opencode.json." "Logs: $LOG" 'Monitor memory using Activity Monitor. No macOS swap settings were changed.'
