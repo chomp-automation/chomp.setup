@@ -37,8 +37,11 @@ eval "$(brew shellenv)"
 step 'Installing inference engine and developer tools'
 brew update
 brew tap jundot/omlx https://github.com/jundot/omlx
-brew install jundot/omlx/omlx
+brew install jundot/omlx/omlx --with-grammar
 brew upgrade jundot/omlx/omlx
+# The model's tokenizer imports xgrammar; rebuild an existing install that lacks it.
+"$(brew --prefix jundot/omlx/omlx)/libexec/bin/python" -c 'import xgrammar' 2>/dev/null \
+  || brew reinstall jundot/omlx/omlx --with-grammar
 brew install opencode uv node jq ripgrep fd git gh tree-sitter
 brew upgrade opencode
 for pkg in semgrep gitleaks trivy; do
@@ -47,7 +50,7 @@ done
 step 'Downloading model (resumes on rerun)'
 uvx --from huggingface_hub hf download "mlx-community/$MODEL" --local-dir "$ROOT/models/$MODEL"
 step 'Preparing MCP tools'
-uv tool install --from git+https://github.com/oraios/serena serena || echo 'WARNING: Serena install failed; retry with uv tool install.'
+uv tool install --from git+https://github.com/oraios/serena serena-agent || echo 'WARNING: Serena install failed; retry with uv tool install.'
 mkdir -p "$TOOLS/playwright"
 npm install --prefix "$TOOLS/playwright" @playwright/mcp || echo 'WARNING: Playwright MCP install failed.'
 step 'Re-checking for an existing server'
@@ -65,7 +68,7 @@ p=pathlib.Path(os.environ['ROOT'])/'model_settings.json'
 d=json.loads(p.read_text()) if p.exists() else {'version':4,'models':{}}
 if p.exists(): shutil.copy2(p, p.with_name(p.name+'.bak.'+str(time.time_ns())))
 m=d.setdefault('models',{}).setdefault(os.environ['MODEL'],{})
-m.update(qwen4_ple_ssd_offload=True, max_context_window=65536, max_tokens=8192, mtp_enabled=True, vlm_mtp_enabled=False, dflash_enabled=False, specprefill_enabled=False, moe_expert_offload_enabled=False, trust_remote_code=False)
+m.update(qwen4_ple_ssd_offload=True, max_context_window=65536, max_tokens=8192, mtp_enabled=True, vlm_mtp_enabled=False, dflash_enabled=False, specprefill_enabled=False, moe_expert_offload_enabled=False, trust_remote_code=True)
 t=p.with_suffix('.tmp'); t.write_text(json.dumps(d,indent=2)+'\n'); t.replace(p)
 PY
 step 'Creating dedicated OpenCode configuration and launch commands'
