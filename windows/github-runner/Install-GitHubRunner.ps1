@@ -24,6 +24,9 @@
   Install folder (default: C:\actions-runner\<org> or <org>-<repo>).
 .PARAMETER ServiceCredential
   Windows account the service runs as (default: NT AUTHORITY\NETWORK SERVICE).
+.PARAMETER RunnerVersion
+  Runner release to install, such as 2.338.2 (default: the latest; env RUNNER_VERSION).
+  Runner 2.339.0 can't install its Windows service (actions/runner#4929): use 2.338.2.
 .PARAMETER Replace
   Replace a runner with the same name, on this machine or on GitHub.
 .PARAMETER Force
@@ -44,6 +47,7 @@ param(
     [string]$Group,
     [string]$Dir,
     [pscredential]$ServiceCredential,
+    [string]$RunnerVersion = $env:RUNNER_VERSION,
     [switch]$Replace,
     [Alias('f')][switch]$Force,
     [switch]$Strict,
@@ -406,9 +410,15 @@ if ($Uninstall) {
     exit 0
 }
 
-Step 'Downloading the latest runner'
-$release = Gh-Json @('api', 'repos/actions/runner/releases/latest')
-if (-not $release) { Die "Couldn't look up the latest runner release." }
+if ($RunnerVersion) {
+    Step "Downloading runner $RunnerVersion"
+    $release = Gh-Json @('api', "repos/actions/runner/releases/tags/v$($RunnerVersion.TrimStart('v'))")
+    if (-not $release) { Die "Couldn't find runner release v$RunnerVersion." }
+} else {
+    Step 'Downloading the latest runner'
+    $release = Gh-Json @('api', 'repos/actions/runner/releases/latest')
+    if (-not $release) { Die "Couldn't look up the latest runner release." }
+}
 $version = $release.tag_name.TrimStart('v')
 $key = "win-$RunnerArch"
 $pkg = "actions-runner-$key-$version.zip"
