@@ -1,0 +1,127 @@
+name: Pick runners
+
+# Decides where each kind of job runs: on our own (self-hosted) runners when one is online,
+# otherwise on GitHub's hosted runners. chomp, chomp.web, chomp.api and chomp.deploy call it as
+# their first job and read its outputs in `runs-on`.
+#
+# Each output is JSON for fromJSON() in `runs-on`:
+#   general  any Mac or Linux runner labelled `general` (OS-neutral jobs)   else "ubuntu-latest"
+#   linux    self-hosted Linux X64 (Docker builds, Testcontainers)          else "ubuntu-latest"
+#   mac      self-hosted macOS ARM64                                        else "macos-latest"
+#   windows  self-hosted Windows X64                                        else "windows-latest"
+# and <pool>_self is "true" when that pool is self-hosted, for jobs that should run only then.
+#
+# "Online" includes busy runners: a job waits for one of our machines instead of paying for GitHub.
+#
+# Fail-safe: when the token is missing or the API call fails, every pool is self-hosted, so a
+# problem here never quietly moves work onto paid runners. Callers also default to self-hosted
+# when this job does not run at all (for example while GitHub billing is blocked).
+#
+# Caller setup:
+#   - Organization secret RUNNER_STATUS_TOKEN: a fine-grained token (or GitHub App token) with the
+#     organization permission "Self-hosted runners: Read".
+#   - Optional organization or repository variable RUNNER_MODE, passed in as `mode`:
+#       unset / "auto"   self-hosted when online, else GitHub
+#       "self-hosted"    always self-hosted (jobs wait if every runner is off)
+#       "hosted"         always GitHub
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: auto, self-hosted or hosted
+        type: string
+        default: auto
+    secrets:
+      RUNNER_STATUS_TOKEN:
+        required: false
+    outputs:
+      general:
+        value: ${{ jobs.pick.outputs.general }}
+      linux:
+        value: ${{ jobs.pick.outputs.linux }}
+      mac:
+        value: ${{ jobs.pick.outputs.mac }}
+      windows:
+        value: ${{ jobs.pick.outputs.windows }}
+      general_self:
+        value: ${{ jobs.pick.outputs.general_self }}
+      linux_self:
+        value: ${{ jobs.pick.outputs.linux_self }}
+      mac_self:
+        value: ${{ jobs.pick.outputs.mac_self }}
+      windows_self:
+        value: ${{ jobs.pick.outputs.windows_self }}
+
+permissions: {}
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      general: ${{ steps.pick.outputs.general }}
+      linux: ${{ steps.pick.outputs.linux }}
+      mac: ${{ steps.pick.outputs.mac }}
+      windows: ${{ steps.pick.outputs.windows }}
+      general_self: ${{ steps.pick.outputs.general_self }}
+      linux_self: ${{ steps.pick.outputs.linux_self }}
+      mac_self: ${{ steps.pick.outputs.mac_self }}
+      windows_self: ${{ steps.pick.outputs.windows_self }}
+    steps:
+      - id: pick
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          ORG: ${{ github.repository_owner }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -uo pipefail
+          declare -A self=(
+            [general]='["self-hosted","general"]'
+            [linux]='["self-hosted","Linux","X64"]'
+            [mac]='["self-hosted","macOS","ARM64"]'
+            [windows]='["self-hosted","Windows","X64"]'
+          )
+          declare -A hosted=(
+            [general]='"ubuntu-latest"'
+            [linux]='"ubuntu-latest"'
+            [mac]='"macos-latest"'
+            [windows]='"windows-latest"'
+          )
+
+          # Label lists of the online runners, one JSON array each; "all" means treat every pool as online.
+          online='all'
+          case "${MODE:-auto}" in
+            hosted) online='[]'; echo "RUNNER_MODE is hosted: every job goes to GitHub." ;;
+            self-hosted) echo "RUNNER_MODE is self-hosted: every job goes to our runners." ;;
+            *)
+              if [ -z "$GH_TOKEN" ]; then
+                echo "::warning::RUNNER_STATUS_TOKEN is not set; using self-hosted runners without checking them."
+              elif labels="$(gh api --paginate "orgs/$ORG/actions/runners" \
+                  --jq '.runners[] | select(.status == "online") | [.labels[].name | ascii_downcase]')"; then
+                online="$(printf '%s\n' "$labels" | jq -sc '[.[] | select(. != null)]')"
+              else
+                echo "::warning::Could not list the organization's runners; using self-hosted runners without checking them."
+              fi
+              ;;
+          esac
+
+          {
+            echo "### Runners"
+            echo "| Jobs | Runs on |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for pool in general linux mac windows; do
+            want="$(jq -c '[.[] | ascii_downcase]' <<<"${self[$pool]}")"
+            if [ "$online" = all ] || jq -e --argjson want "$want" \
+                'any(.[]; . as $have | $want | all(. as $l | $have | index($l)))' <<<"$online" >/dev/null; then
+              choice="${self[$pool]}" is_self=true
+            else
+              choice="${hosted[$pool]}" is_self=false
+            fi
+            echo "$pool=$choice" >> "$GITHUB_OUTPUT"
+            echo "${pool}_self=$is_self" >> "$GITHUB_OUTPUT"
+            echo "| $pool | \`$choice\` |" >> "$GITHUB_STEP_SUMMARY"
+            echo "$pool -> $choice"
+          done
