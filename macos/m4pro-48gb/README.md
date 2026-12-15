@@ -31,7 +31,7 @@ install-local-ai.sh sets up a private, local AI coding workstation: the Qwen4 35
 - **Inference:** [oMLX](https://github.com/jundot/omlx), and the `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` model (about 20 GB) in `~/.omlx/models`.
 - **Dev tools:** opencode, uv, node, jq, ripgrep, fd, git, gh, tree-sitter. Optional: semgrep, gitleaks, trivy.
 - **MCP tools (installed but disabled):** Serena, Playwright MCP, and Context7 (remote).
-- **Model settings:** 64K context, 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first.
+- **Model settings:** 128K context, 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. Prompts near 100K tokens take about 3 minutes to read and push memory pressure to warning, so close large apps for very long sessions.
 - **Launchers:** `~/.local/bin/qwen-server` and `~/.local/bin/qwen-code`.
 
 ## How it runs
@@ -57,3 +57,4 @@ Set `LOCAL_AI_PORT=8001` to use a port other than 8000.
 - To enable an MCP tool, set `"disabled": false` for it in `~/.local/share/qwen-local/opencode.json`.
 - If the tool-call test prints a warning, check `tool-test.json` and `server.log` before using the agent on real work.
 - The script is safe to rerun. It does not change macOS swap or memory settings. Use Activity Monitor to watch memory pressure.
+- Leave `iogpu.wired_limit_mb` at its default (0) on a 48 GB Mac. Raising it does not speed up this model and lets it crowd out other apps.

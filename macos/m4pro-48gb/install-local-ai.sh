@@ -68,14 +68,14 @@ p=pathlib.Path(os.environ['ROOT'])/'model_settings.json'
 d=json.loads(p.read_text()) if p.exists() else {'version':4,'models':{}}
 if p.exists(): shutil.copy2(p, p.with_name(p.name+'.bak.'+str(time.time_ns())))
 m=d.setdefault('models',{}).setdefault(os.environ['MODEL'],{})
-m.update(qwen4_ple_ssd_offload=True, max_context_window=65536, max_tokens=8192, mtp_enabled=True, vlm_mtp_enabled=False, dflash_enabled=False, specprefill_enabled=False, moe_expert_offload_enabled=False, trust_remote_code=True)
+m.update(qwen4_ple_ssd_offload=True, max_context_window=131072, max_tokens=8192, mtp_enabled=True, vlm_mtp_enabled=False, dflash_enabled=False, specprefill_enabled=False, moe_expert_offload_enabled=False, trust_remote_code=True)
 t=p.with_suffix('.tmp'); t.write_text(json.dumps(d,indent=2)+'\n'); t.replace(p)
 PY
 step 'Creating dedicated OpenCode configuration and launch commands'
 uv run --no-project --python 3.12 python - <<'PY'
 import json, os, pathlib
 p=pathlib.Path(os.environ['TOOLS'])/'opencode.json'
-d={'$schema':'https://opencode.ai/config.json','model':'qwenlocal/qwen4','providers':{'qwenlocal':{'name':'Local oMLX','package':'@opencode/ai/providers/openai-compatible','settings':{'baseURL':f"http://127.0.0.1:{os.environ['PORT']}/v1"},'models':{'qwen4':{'modelID':os.environ['MODEL'],'name':'Qwen4 local','capabilities':{'tools':True,'input':['text'],'output':['text']},'limit':{'context':65536,'output':8192}}}}},'compaction':{'auto':True},'mcp':{'servers':{'serena':{'type':'local','command':['serena','start-mcp-server','--context','agent','--project-from-cwd'],'disabled':True},'playwright':{'type':'local','command':[str(p.parent/'playwright/node_modules/.bin/playwright-mcp')],'disabled':True},'context7':{'type':'remote','url':'https://mcp.context7.com/mcp','disabled':True}}}}
+d={'$schema':'https://opencode.ai/config.json','model':'qwenlocal/qwen4','providers':{'qwenlocal':{'name':'Local oMLX','package':'@opencode/ai/providers/openai-compatible','settings':{'baseURL':f"http://127.0.0.1:{os.environ['PORT']}/v1"},'models':{'qwen4':{'modelID':os.environ['MODEL'],'name':'Qwen4 local','capabilities':{'tools':True,'input':['text'],'output':['text']},'limit':{'context':131072,'output':8192}}}}},'compaction':{'auto':True},'mcp':{'servers':{'serena':{'type':'local','command':['serena','start-mcp-server','--context','agent','--project-from-cwd'],'disabled':True},'playwright':{'type':'local','command':[str(p.parent/'playwright/node_modules/.bin/playwright-mcp')],'disabled':True},'context7':{'type':'remote','url':'https://mcp.context7.com/mcp','disabled':True}}}}
 p.write_text(json.dumps(d,indent=2)+'\n')
 PY
 cat > "$HOME/.local/bin/qwen-server" <<SCRIPT
