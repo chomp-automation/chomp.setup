@@ -53,7 +53,7 @@ Set `LOCAL_AI_PORT=8001` to use a port other than 8000.
 
 ## Things to know
 
-- The server only listens on `127.0.0.1` and serves one request at a time.
+- The server only listens on `127.0.0.1` and serves one request at a time. `qwen-server` pins oMLX's memory guard to `balanced`, because oMLX saves any `--memory-guard` flag you pass by hand as its new default.
 - To enable an MCP tool, set `"disabled": false` for it in `~/.local/share/qwen-local/opencode.json`.
 - If the tool-call test prints a warning, check `tool-test.json` and `server.log` before using the agent on real work.
 - The script is safe to rerun. It does not change macOS swap or memory settings. Use Activity Monitor to watch memory pressure.

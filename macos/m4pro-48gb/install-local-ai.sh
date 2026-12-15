@@ -82,7 +82,7 @@ cat > "$HOME/.local/bin/qwen-server" <<SCRIPT
 #!/bin/bash
 set -euo pipefail
 export PATH="/opt/homebrew/bin:\$HOME/.local/bin:\$PATH"
-exec omlx serve --model-dir "\$HOME/.omlx/models" --host 127.0.0.1 --port $PORT --paged-ssd-cache-dir "\$HOME/.omlx/cache" --paged-ssd-cache-max-size 50GB --max-concurrent-requests 1
+exec omlx serve --model-dir "\$HOME/.omlx/models" --host 127.0.0.1 --port $PORT --paged-ssd-cache-dir "\$HOME/.omlx/cache" --paged-ssd-cache-max-size 50GB --max-concurrent-requests 1 --memory-guard balanced
 SCRIPT
 # opencode.json sets the default model; OpenCode 2.x rejects --model before a subcommand.
 cat > "$HOME/.local/bin/qwen-code" <<'SCRIPT'
