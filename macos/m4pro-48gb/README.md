@@ -31,7 +31,7 @@ install-local-ai.sh sets up a private, local AI coding workstation: the Qwen4 35
 - **Inference:** [oMLX](https://github.com/jundot/omlx), and the `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` model (about 20 GB) in `~/.omlx/models`.
 - **Dev tools:** opencode, uv, node, jq, ripgrep, fd, git, gh, tree-sitter. Optional: semgrep, gitleaks, trivy.
 - **MCP tools (installed but disabled):** Serena, Playwright MCP, and Context7 (remote).
-- **Model settings:** 128K context, 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. Prompts near 100K tokens take about 3 minutes to read and push memory pressure to warning, so close large apps for very long sessions.
+- **Model settings:** 128K context, 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. A new prompt near 100K tokens takes about 5 minutes to read (follow-up messages reuse the cache and start in seconds), then replies at about 59 tokens a second with memory pressure normal.
 - **Launchers:** `~/.local/bin/qwen-server` and `~/.local/bin/qwen-code`.
 
 ## How it runs
