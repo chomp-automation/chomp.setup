@@ -21,7 +21,20 @@ When it finishes, start the server in one terminal and the coding agent in anoth
 cd /path/to/repo && ~/.local/bin/qwen-code
 ```
 
-The details are below.
+Or run both with one command:
+
+```bash
+/path/to/chomp.setup/macos/m4pro-48gb/run-now.sh [/path/to/repo]
+```
+
+How `run-now.sh` works:
+
+1. Starts `qwen-server` in the background and writes its output to `~/.local/share/qwen-local/server.log`.
+2. Waits up to 4 minutes for the server to answer on port 8000 (or `LOCAL_AI_PORT`). It stops with an error if the server exits or the port is already in use.
+3. Opens `qwen-code` in the folder you pass in, or in the current folder if you pass none, and keeps the terminal on the agent.
+4. When you exit the agent or press Ctrl+C, it stops the server and anything the server started, then exits.
+
+Set `LOCAL_AI_BIN` if the launchers are not in `~/.local/bin`, and `LOCAL_AI_WAIT` to wait longer than 4 minutes. The details are below.
 
 install-local-ai.sh sets up a private, local AI coding workstation: the Qwen4 35B-A3B model served by oMLX on `127.0.0.1`, with OpenCode as the coding agent.
 
