@@ -84,12 +84,13 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:\$HOME/.local/bin:\$PATH"
 exec omlx serve --model-dir "\$HOME/.omlx/models" --host 127.0.0.1 --port $PORT --paged-ssd-cache-dir "\$HOME/.omlx/cache" --paged-ssd-cache-max-size 50GB --max-concurrent-requests 1
 SCRIPT
+# opencode.json sets the default model; OpenCode 2.x rejects --model before a subcommand.
 cat > "$HOME/.local/bin/qwen-code" <<'SCRIPT'
 #!/bin/bash
 set -euo pipefail
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
 export OPENCODE_CONFIG="$HOME/.local/share/qwen-local/opencode.json"
-exec opencode --model qwenlocal/qwen4 "$@"
+exec opencode "$@"
 SCRIPT
 chmod 700 "$HOME/.local/bin/qwen-server" "$HOME/.local/bin/qwen-code"
 step 'Starting temporary inference server for validation'
