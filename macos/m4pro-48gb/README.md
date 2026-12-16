@@ -42,15 +42,16 @@ install-local-ai.sh sets up a private, local AI coding workstation: the Qwen4 35
 
 - **Prerequisites:** Apple Command Line Tools and Homebrew, if they are missing.
 - **Inference:** [oMLX](https://github.com/jundot/omlx), and the `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` model (about 20 GB) in `~/.omlx/models`.
+- **Metal kernels:** oMLX's precompiled GPU kernels, taken from the official release that matches the installed version and checked against its published checksum. No Xcode needed. On an M4 Pro (20-core GPU) they read new prompts 68–75% faster; writing speed stays about the same.
 - **Dev tools:** opencode, uv, node, jq, ripgrep, fd, git, gh, tree-sitter. Optional: semgrep, gitleaks, trivy.
 - **MCP tools (installed but disabled):** Serena, Playwright MCP, and Context7 (remote).
-- **Model settings:** 128K context, 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. A new prompt near 100K tokens takes about 5 minutes to read (follow-up messages reuse the cache and start in seconds), then replies at about 59 tokens a second with memory pressure normal.
+- **Model settings:** 128K context, 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. A new prompt near 100K tokens takes about 2.5 minutes to read with the Metal kernels, or about 4 to 5 without them (follow-up messages reuse the cache and start in seconds), then replies at about 60 tokens a second.
 - **Launchers:** `~/.local/bin/qwen-server` and `~/.local/bin/qwen-code`.
 
 ## How it runs
 
 1. Checks the machine (Apple Silicon, macOS 15+, RAM, disk, port free, no oMLX already running) before installing anything.
-2. Installs the tools and downloads the model. The download resumes if you rerun the script.
+2. Installs the tools, adds the Metal kernels and downloads the model. The download resumes if you rerun the script.
 3. Writes the oMLX and OpenCode config files.
 4. Starts a temporary server, then tests text generation and tool calling. The server stops when the script exits.
 
@@ -66,7 +67,8 @@ Set `LOCAL_AI_PORT=8001` to use a port other than 8000.
 
 ## Things to know
 
-- The server only listens on `127.0.0.1` and serves one request at a time. `qwen-server` pins oMLX's memory guard to `balanced`, because oMLX saves any `--memory-guard` flag you pass by hand as its new default.
+- The server only listens on `127.0.0.1` and serves one request at a time. `qwen-server` pins oMLX's memory guard to `aggressive`, which leaves less memory for other apps in exchange for longer prompts. If the Mac runs short of memory, change it to `balanced` in `~/.local/bin/qwen-server`. oMLX saves any `--memory-guard` flag you pass by hand as its new default.
+- Upgrading or reinstalling oMLX with Homebrew removes the Metal kernels. Stop the server and rerun `install-local-ai.sh` to add them back. To check them while the server runs: `curl -s localhost:8000/api/status | jq '.custom_kernels[].available'` should print `true` five times.
 - To enable an MCP tool, set `"disabled": false` for it in `~/.local/share/qwen-local/opencode.json`.
 - If the tool-call test prints a warning, check `tool-test.json` and `server.log` before using the agent on real work.
 - The script is safe to rerun. It does not change macOS swap or memory settings. Use Activity Monitor to watch memory pressure.

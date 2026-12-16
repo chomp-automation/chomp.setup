@@ -8,6 +8,42 @@ PORT=${LOCAL_AI_PORT:-8000}
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 step(){ printf '\n==> %s\n' "$*"; }
+# True when every native Metal kernel group loads in the oMLX install that owns python $1.
+kernels_active(){
+  (cd / && "$1" -c 'import sys
+from omlx.custom_kernels import native_kernel_status as s
+v = s().values()
+sys.exit(0 if v and all(k["available"] for k in v) else 1)') >/dev/null 2>&1
+}
+# Adds the precompiled Metal kernels from the official oMLX wheel of the same version, so full Xcode
+# is not needed. They read new prompts about 70% faster. $1 is the python of the oMLX install.
+add_metal_kernels(){
+  local py=$1 ver tag dest tmp name url digest f
+  if kernels_active "$py"; then echo 'Metal kernels are already active.'; return 0; fi
+  ver=$("$py" -c 'from importlib.metadata import version; print(version("omlx"))') || return 1
+  tag=$("$py" -c 'import sys; print("cp%d%d" % sys.version_info[:2])') || return 1
+  dest=$(cd / && "$py" -c 'import omlx, os; print(os.path.join(os.path.dirname(omlx.__file__), "custom_kernels"))') || return 1
+  tmp=$(mktemp -d) || return 1
+  name="omlx-$ver-$tag-$tag-macosx_15_0_universal2.whl"
+  curl -fsSL --retry 3 "https://api.github.com/repos/jundot/omlx/releases/tags/v$ver" -o "$tmp/release.json" \
+    || { rm -rf "$tmp"; return 1; }
+  url=$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .browser_download_url' "$tmp/release.json")
+  digest=$(jq -r --arg n "$name" '.assets[] | select(.name == $n) | .digest // "" | ltrimstr("sha256:")' "$tmp/release.json")
+  if [[ -z "$url" || ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "No verifiable $name in the oMLX release." >&2; rm -rf "$tmp"; return 1
+  fi
+  if ! curl -fsSL --retry 3 "$url" -o "$tmp/$name" \
+    || ! echo "$digest  $tmp/$name" | shasum -a 256 -c - >/dev/null \
+    || ! unzip -q "$tmp/$name" 'omlx/custom_kernels/*' -d "$tmp/wheel"; then
+    echo 'Kernel download or checksum verification failed.' >&2; rm -rf "$tmp"; return 1
+  fi
+  for f in "$tmp"/wheel/omlx/custom_kernels/*/_ext*.so "$tmp"/wheel/omlx/custom_kernels/*/*.metallib; do
+    [[ -f "$f" ]] || continue
+    install -m 644 "$f" "$dest/$(basename "$(dirname "$f")")/" || { rm -rf "$tmp"; return 1; }
+  done
+  rm -rf "$tmp"
+  kernels_active "$py"
+}
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail 'Run natively on an Apple Silicon Mac (not Rosetta).'
 [[ $EUID != 0 ]] || fail 'Run as your regular user, not sudo.'
 [[ "$PORT" =~ ^[0-9]+$ ]] && (( PORT > 1023 && PORT < 65536 )) || fail 'Invalid port.'
@@ -37,16 +73,25 @@ eval "$(brew shellenv)"
 step 'Installing inference engine and developer tools'
 brew update
 brew tap jundot/omlx https://github.com/jundot/omlx
-brew install jundot/omlx/omlx --with-grammar
+# Without --with-custom-kernel (which needs full Xcode) the formula asks for confirmation and cancels
+# after 30 seconds, so answer it here. The kernels are added below.
+echo y | brew install jundot/omlx/omlx --with-grammar
 brew upgrade jundot/omlx/omlx
 # The model's tokenizer imports xgrammar; rebuild an existing install that lacks it.
-"$(brew --prefix jundot/omlx/omlx)/libexec/bin/python" -c 'import xgrammar' 2>/dev/null \
+OMLX_PY="$(brew --prefix jundot/omlx/omlx)/libexec/bin/python"
+"$OMLX_PY" -c 'import xgrammar' 2>/dev/null \
   || brew reinstall jundot/omlx/omlx --with-grammar
 brew install opencode uv node jq ripgrep fd git gh tree-sitter
 brew upgrade opencode
 for pkg in semgrep gitleaks trivy; do
   brew install "$pkg" || echo "WARNING: optional tool $pkg failed to install."
 done
+step 'Adding Metal kernels (Homebrew upgrades and reinstalls of oMLX remove them)'
+if add_metal_kernels "$OMLX_PY"; then
+  echo 'Metal kernels active.'
+else
+  echo 'WARNING: Metal kernels are not active. The model still works, but reads new prompts much slower. Rerun this script to retry.'
+fi
 step 'Downloading model (resumes on rerun)'
 uvx --from huggingface_hub hf download "mlx-community/$MODEL" --local-dir "$ROOT/models/$MODEL"
 step 'Preparing MCP tools'
@@ -84,7 +129,7 @@ cat > "$HOME/.local/bin/qwen-server" <<SCRIPT
 #!/bin/bash
 set -euo pipefail
 export PATH="/opt/homebrew/bin:\$HOME/.local/bin:\$PATH"
-exec omlx serve --model-dir "\$HOME/.omlx/models" --host 127.0.0.1 --port $PORT --paged-ssd-cache-dir "\$HOME/.omlx/cache" --paged-ssd-cache-max-size 50GB --max-concurrent-requests 1 --memory-guard balanced
+exec omlx serve --model-dir "\$HOME/.omlx/models" --host 127.0.0.1 --port $PORT --paged-ssd-cache-dir "\$HOME/.omlx/cache" --paged-ssd-cache-max-size 50GB --max-concurrent-requests 1 --memory-guard aggressive
 SCRIPT
 # opencode.json sets the default model; OpenCode 2.x rejects --model before a subcommand.
 cat > "$HOME/.local/bin/qwen-code" <<'SCRIPT'
