@@ -30,15 +30,23 @@ PROJECT_DIR="${1:-$PWD}"
 [[ -d "$PROJECT_DIR" ]] || fail "Project folder not found: $PROJECT_DIR"
 PROJECT_DIR="$(cd "$PROJECT_DIR" && pwd)"
 
-for bin in "$SERVER_BIN" "$CODE_BIN"; do
-  [[ -x "$bin" ]] || fail "Missing $bin. Run install-local-ai.sh first (or set LOCAL_AI_BIN to the folder that holds qwen-server and qwen-code)."
-done
+[[ -x "$CODE_BIN" ]] || fail "Missing $CODE_BIN. Run install-local-ai.sh first (or set LOCAL_AI_BIN to the folder that holds qwen-server and qwen-code)."
 
-if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-  fail "Port $PORT is already in use. Stop the other server first, or set LOCAL_AI_PORT."
-fi
+URL="http://127.0.0.1:$PORT/v1/models"
 
 SERVER_PID=""
+SERVER_RUNNING=""
+
+if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  if curl -fsS --max-time 2 "$URL" >/dev/null 2>&1; then
+    echo "A local AI server is already running on 127.0.0.1:$PORT. Skipping server start."
+    SERVER_RUNNING=1
+  else
+    fail "Port $PORT is already in use, but nothing is answering as the AI server. Stop the other process, or set LOCAL_AI_PORT."
+  fi
+else
+  [[ -x "$SERVER_BIN" ]] || fail "Missing $SERVER_BIN. Run install-local-ai.sh first (or set LOCAL_AI_BIN to the folder that holds qwen-server and qwen-code)."
+fi
 
 cleanup() {
   local status=$?
@@ -63,39 +71,44 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-mkdir -p "$LOG_DIR"
-echo "Starting local AI server on 127.0.0.1:$PORT (log: $LOG)"
-# Job control gives the server its own process group, so Ctrl+C reaches only this script.
-set -m
-"$SERVER_BIN" </dev/null >"$LOG" 2>&1 &
-SERVER_PID=$!
-set +m
+if [[ -z "$SERVER_RUNNING" ]]; then
+  mkdir -p "$LOG_DIR"
+  echo "Starting local AI server on 127.0.0.1:$PORT (log: $LOG)"
+  # Job control gives the server its own process group, so Ctrl+C reaches only this script.
+  set -m
+  "$SERVER_BIN" </dev/null >"$LOG" 2>&1 &
+  SERVER_PID=$!
+  set +m
 
-URL="http://127.0.0.1:$PORT/v1/models"
-echo -n "Waiting for the server"
-for _ in $(seq 1 "$WAIT"); do
-  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-    echo
-    tail -20 "$LOG" >&2 || true
-    SERVER_PID=""
-    fail "The server exited during startup. See $LOG"
-  fi
-  if curl -fsS --max-time 2 "$URL" >/dev/null 2>&1; then
-    echo
-    echo "Server is ready."
-    break
-  fi
-  echo -n "."
-  sleep 1
-done
+  echo -n "Waiting for the server"
+  for _ in $(seq 1 "$WAIT"); do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      echo
+      tail -20 "$LOG" >&2 || true
+      SERVER_PID=""
+      fail "The server exited during startup. See $LOG"
+    fi
+    if curl -fsS --max-time 2 "$URL" >/dev/null 2>&1; then
+      echo
+      echo "Server is ready."
+      break
+    fi
+    echo -n "."
+    sleep 1
+  done
 
-if ! curl -fsS --max-time 2 "$URL" >/dev/null 2>&1; then
-  echo
-  fail "The server did not answer within ${WAIT}s. See $LOG (set LOCAL_AI_WAIT to wait longer)."
+  if ! curl -fsS --max-time 2 "$URL" >/dev/null 2>&1; then
+    echo
+    fail "The server did not answer within ${WAIT}s. See $LOG (set LOCAL_AI_WAIT to wait longer)."
+  fi
 fi
 
-echo "Starting coding agent in $PROJECT_DIR"
-echo "Press Ctrl+C or exit the agent to stop both."
+if [[ -n "$SERVER_RUNNING" ]]; then
+  echo "Starting coding agent in $PROJECT_DIR"
+else
+  echo "Starting coding agent in $PROJECT_DIR"
+  echo "Press Ctrl+C or exit the agent to stop both."
+fi
 echo
 cd "$PROJECT_DIR"
 # Not exec: the EXIT trap must run afterwards to stop the server.
