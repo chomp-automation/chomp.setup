@@ -45,7 +45,7 @@ install-local-ai.sh sets up a private, local AI coding workstation: the Qwen4 35
 - **Metal kernels:** oMLX's precompiled GPU kernels, taken from the official release that matches the installed version and checked against its published checksum. No Xcode needed. On an M4 Pro (20-core GPU) they read new prompts 68–75% faster; writing speed stays about the same.
 - **Dev tools:** opencode, uv, node, jq, ripgrep, fd, git, gh, tree-sitter. Optional: semgrep, gitleaks, trivy.
 - **MCP tools (installed but disabled):** Serena, Playwright MCP, and Context7 (remote).
-- **Model settings:** 128K context, 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. A new prompt near 100K tokens takes about 2.5 minutes to read with the Metal kernels, or about 4 to 5 without them (follow-up messages reuse the cache and start in seconds), then replies at about 60 tokens a second.
+- **Model settings:** 512K context (set for both oMLX and OpenCode), 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. A new prompt near 100K tokens takes about 2.5 minutes to read with the Metal kernels, or about 4 to 5 without them (follow-up messages reuse the cache and start in seconds), then replies at about 60 tokens a second. Prompts near 512K are untested and expected to be very tight on 48 GB of memory; if they stall or fail, lower both limits to 262144 (256K).
 - **Launchers:** `~/.local/bin/qwen-server` and `~/.local/bin/qwen-code`.
 
 ## How it runs
