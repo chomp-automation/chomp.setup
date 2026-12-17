@@ -126,7 +126,8 @@ d={'$schema':'https://opencode.ai/config.json','model':'qwenlocal/qwen4','provid
 p.write_text(json.dumps(d,indent=2)+'\n')
 PY
 # Show each write/edit as its own diff in the TUI transcript (Claude Code style),
-# instead of collapsing related tool calls into one grouped block.
+# instead of collapsing related tool calls into one grouped block. Bind Ctrl+X V to
+# cycle transcript verbosity so the edit diffs can be expanded inline.
 step 'Configuring OpenCode TUI (un-grouped transcript)'
 mkdir -p "$HOME/.config/opencode"
 uv run --no-project --python 3.12 python - <<'PY'
@@ -136,6 +137,7 @@ d=json.loads(p.read_text()) if p.exists() else {'$schema':'https://opencode.ai/v
 if p.exists(): shutil.copy2(p, p.with_name(p.name+'.bak.'+str(time.time_ns())))
 d.setdefault('$schema','https://opencode.ai/v2/cli.json')
 d.setdefault('session',{})['grouping']='none'
+d.setdefault('keybinds',{})['session.verbosity.cycle']='<leader>v'
 t=p.with_suffix('.tmp'); t.write_text(json.dumps(d,indent=2)+'\n'); t.replace(p)
 PY
 cat > "$HOME/.local/bin/qwen-server" <<SCRIPT
