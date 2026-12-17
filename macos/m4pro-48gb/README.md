@@ -46,6 +46,7 @@ install-local-ai.sh sets up a private, local AI coding workstation: the Qwen4 35
 - **Dev tools:** opencode, uv, node, jq, ripgrep, fd, git, gh, tree-sitter. Optional: semgrep, gitleaks, trivy.
 - **MCP tools (installed but disabled):** Serena, Playwright MCP, and Context7 (remote).
 - **Model settings:** 512K context (set for both oMLX and OpenCode), 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. A new prompt near 100K tokens takes about 2.5 minutes to read with the Metal kernels, or about 4 to 5 without them (follow-up messages reuse the cache and start in seconds), then replies at about 60 tokens a second. Prompts near 512K are untested and expected to be very tight on 48 GB of memory; if they stall or fail, lower both limits to 262144 (256K).
+- **Metal memory limit:** macOS caps GPU-wired memory at 75% of RAM by default (36 GB on a 48 GB Mac), which makes oMLX's prefill guard reject very long prompts. The script raises the cap to RAM minus 6 GB (42 GB on this profile) with a LaunchDaemon that re-applies it at every boot, and sets oMLX's custom guard ceiling 1 GB below it in `~/.omlx/settings.json` (backed up first). OpenCode's automatic compaction keeps 25% of the context window free, so it compacts near 393K tokens, before the guard ceiling.
 - **Launchers:** `~/.local/bin/qwen-server` and `~/.local/bin/qwen-code`.
 - **OpenCode TUI setting:** `~/.config/opencode/cli.json` gets `session.grouping: "none"` and `session.verbosity: "high"` so every file write shows as its own expanded diff in the transcript, plus `diffs.view: "unified"` so changes stack top-to-bottom with green/red line colors instead of a side-by-side split, and `Ctrl+X V` bound to cycle transcript verbosity as a manual override. An existing file is merged and backed up, not overwritten.
 
@@ -65,12 +66,13 @@ Set `LOCAL_AI_PORT=8001` to use a port other than 8000.
 | `~/.omlx/` | Models, SSD KV cache (up to 50 GB), `model_settings.json` |
 | `~/.local/share/qwen-local/` | `opencode.json`, Playwright MCP, `server.log`, test output |
 | `~/.local/bin/` | `qwen-server`, `qwen-code`, `serena` |
+| `/Library/LaunchDaemons/ai.chomp.iogpu-wired-limit.plist` | Re-applies the raised Metal memory limit at every boot |
 
 ## Things to know
 
-- The server only listens on `127.0.0.1` and serves one request at a time. `qwen-server` pins oMLX's memory guard to `aggressive`, which leaves less memory for other apps in exchange for longer prompts. If the Mac runs short of memory, change it to `balanced` in `~/.local/bin/qwen-server`. oMLX saves any `--memory-guard` flag you pass by hand as its new default.
+- The server only listens on `127.0.0.1` and serves one request at a time. `qwen-server` pins oMLX's memory guard to `aggressive`, which leaves less memory for other apps in exchange for longer prompts; the matching custom ceiling (41 GB on this profile) is `memory_guard_custom_ceiling_gb` in `~/.omlx/settings.json`. If the Mac runs short of memory, change the tier to `balanced` in `~/.local/bin/qwen-server` or lower the ceiling. oMLX saves any `--memory-guard` flag you pass by hand as its new default.
 - Upgrading or reinstalling oMLX with Homebrew removes the Metal kernels. Stop the server and rerun `install-local-ai.sh` to add them back. To check them while the server runs: `curl -s localhost:8000/api/status | jq '.custom_kernels[].available'` should print `true` five times.
 - To enable an MCP tool, set `"disabled": false` for it in `~/.local/share/qwen-local/opencode.json`.
 - If the tool-call test prints a warning, check `tool-test.json` and `server.log` before using the agent on real work.
-- The script is safe to rerun. It does not change macOS swap or memory settings. Use Activity Monitor to watch memory pressure.
-- Leave `iogpu.wired_limit_mb` at its default (0) on a 48 GB Mac. Raising it does not speed up this model and lets it crowd out other apps.
+- The script is safe to rerun. It does not change macOS swap. It does raise the Metal memory limit (see above); other apps get less RAM headroom while the server runs. Use Activity Monitor to watch memory pressure.
+- To undo the raised Metal limit: `sudo launchctl bootout system/ai.chomp.iogpu-wired-limit && sudo rm /Library/LaunchDaemons/ai.chomp.iogpu-wired-limit.plist && sudo sysctl iogpu.wired_limit_mb=0`, then reset `memory_guard_custom_ceiling_gb` in `~/.omlx/settings.json`. The higher limit does not speed up this model; it trades memory for other apps in exchange for longer prompts.

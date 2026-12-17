@@ -116,13 +116,61 @@ m=d.setdefault('models',{}).setdefault(os.environ['MODEL'],{})
 m.update(qwen4_ple_ssd_offload=True, max_context_window=524288, max_tokens=8192, mtp_enabled=True, vlm_mtp_enabled=False, dflash_enabled=False, specprefill_enabled=False, moe_expert_offload_enabled=False, trust_remote_code=True)
 t=p.with_suffix('.tmp'); t.write_text(json.dumps(d,indent=2)+'\n'); t.replace(p)
 PY
+# macOS caps GPU-wired memory at 75% of RAM by default, which makes oMLX's prefill
+# guard reject long prompts. Leave 6 GB for macOS and apps, and re-apply at boot.
+step 'Raising the Metal memory limit (LaunchDaemon, survives reboots)'
+WIRED_GB=$(( $(sysctl -n hw.memsize) / 1073741824 - 6 ))
+(( WIRED_GB >= 36 )) || fail 'Refusing to raise the Metal limit: not enough RAM headroom.'
+WIRED_MB=$(( WIRED_GB * 1024 ))
+LABEL=ai.chomp.iogpu-wired-limit
+TMP=$(mktemp)
+cat > "$TMP" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/sbin/sysctl</string>
+    <string>iogpu.wired_limit_mb=$WIRED_MB</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$TMP" >/dev/null || { rm -f "$TMP"; fail 'Generated LaunchDaemon plist failed validation.'; }
+sudo install -o root -g wheel -m 644 "$TMP" "/Library/LaunchDaemons/$LABEL.plist" || { rm -f "$TMP"; fail 'Could not install the LaunchDaemon (admin password required).'; }
+rm -f "$TMP"
+sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
+sudo launchctl bootstrap system "/Library/LaunchDaemons/$LABEL.plist" || fail 'Could not load the LaunchDaemon.'
+# oMLX keeps its own safety ceiling in settings.json; back it up and raise it 1 GB
+# below the kernel limit. Skipped when the file does not exist yet (fresh machine).
+export WIRED_GB
+uv run --no-project --python 3.12 python - <<'PY'
+import json, os, pathlib, shutil, time
+p=pathlib.Path(os.environ['ROOT'])/'settings.json'
+if not p.exists():
+    print('No oMLX settings.json yet; rerun this script after the first server start to set the guard ceiling.')
+    raise SystemExit
+d=json.loads(p.read_text())
+shutil.copy2(p, p.with_name(p.name+'.bak.'+str(time.time_ns())))
+mem=d.setdefault('memory',{})
+mem['memory_guard_tier']='aggressive'
+mem['memory_guard_custom_ceiling_gb']=float(os.environ['WIRED_GB'])-1
+t=p.with_suffix('.tmp'); t.write_text(json.dumps(d,indent=2)+'\n'); t.replace(p)
+PY
 step 'Creating dedicated OpenCode configuration and launch commands'
 # The served model is a vision-language model (oMLX reports model_type "vlm"),
 # so OpenCode is told it accepts image input for screenshots and attachments.
+# compaction.buffer 25% starts automatic compaction near 393K tokens, before
+# oMLX's prefill memory guard reaches its ceiling on very large contexts.
 uv run --no-project --python 3.12 python - <<'PY'
 import json, os, pathlib
 p=pathlib.Path(os.environ['TOOLS'])/'opencode.json'
-d={'$schema':'https://opencode.ai/config.json','model':'qwenlocal/qwen4','providers':{'qwenlocal':{'name':'Local oMLX','package':'@opencode/ai/providers/openai-compatible','settings':{'baseURL':f"http://127.0.0.1:{os.environ['PORT']}/v1"},'models':{'qwen4':{'modelID':os.environ['MODEL'],'name':'Qwen4 local','capabilities':{'tools':True,'input':['text','image'],'output':['text']},'limit':{'context':524288,'output':8192}}}}},'compaction':{'auto':True},'mcp':{'servers':{'serena':{'type':'local','command':['serena','start-mcp-server','--context','agent','--project-from-cwd'],'disabled':True},'playwright':{'type':'local','command':[str(p.parent/'playwright/node_modules/.bin/playwright-mcp')],'disabled':True},'context7':{'type':'remote','url':'https://mcp.context7.com/mcp','disabled':True}}}}
+d={'$schema':'https://opencode.ai/config.json','model':'qwenlocal/qwen4','providers':{'qwenlocal':{'name':'Local oMLX','package':'@opencode/ai/providers/openai-compatible','settings':{'baseURL':f"http://127.0.0.1:{os.environ['PORT']}/v1"},'models':{'qwen4':{'modelID':os.environ['MODEL'],'name':'Qwen4 local','capabilities':{'tools':True,'input':['text','image'],'output':['text']},'limit':{'context':524288,'output':8192}}}}},'compaction':{'auto':True,'buffer':'25%'},'mcp':{'servers':{'serena':{'type':'local','command':['serena','start-mcp-server','--context','agent','--project-from-cwd'],'disabled':True},'playwright':{'type':'local','command':[str(p.parent/'playwright/node_modules/.bin/playwright-mcp')],'disabled':True},'context7':{'type':'remote','url':'https://mcp.context7.com/mcp','disabled':True}}}}
 p.write_text(json.dumps(d,indent=2)+'\n')
 PY
 # Show each write/edit as its own diff in the TUI transcript (Claude Code style),
@@ -185,4 +233,4 @@ else
   echo "WARNING: structured tool call not confirmed. Review $TOOLS/tool-test.json and server.log before agentic use."
 fi
 step 'Installation complete (temporary server stops on exit)'
-printf '%s\n' 'Terminal 1: ~/.local/bin/qwen-server' 'Terminal 2: cd /path/to/repo && ~/.local/bin/qwen-code' "MCP tools are configured but disabled; enable selected ones in $TOOLS/opencode.json." "Logs: $LOG" 'Monitor memory using Activity Monitor. No macOS swap settings were changed.'
+printf '%s\n' 'Terminal 1: ~/.local/bin/qwen-server' 'Terminal 2: cd /path/to/repo && ~/.local/bin/qwen-code' "MCP tools are configured but disabled; enable selected ones in $TOOLS/opencode.json." "Logs: $LOG" "Metal memory limit raised to ${WIRED_GB} GB via /Library/LaunchDaemons/$LABEL.plist. To revert: sudo launchctl bootout system/$LABEL && sudo rm /Library/LaunchDaemons/$LABEL.plist && sudo sysctl iogpu.wired_limit_mb=0"
