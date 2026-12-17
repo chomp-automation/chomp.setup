@@ -125,6 +125,19 @@ p=pathlib.Path(os.environ['TOOLS'])/'opencode.json'
 d={'$schema':'https://opencode.ai/config.json','model':'qwenlocal/qwen4','providers':{'qwenlocal':{'name':'Local oMLX','package':'@opencode/ai/providers/openai-compatible','settings':{'baseURL':f"http://127.0.0.1:{os.environ['PORT']}/v1"},'models':{'qwen4':{'modelID':os.environ['MODEL'],'name':'Qwen4 local','capabilities':{'tools':True,'input':['text','image'],'output':['text']},'limit':{'context':524288,'output':8192}}}}},'compaction':{'auto':True},'mcp':{'servers':{'serena':{'type':'local','command':['serena','start-mcp-server','--context','agent','--project-from-cwd'],'disabled':True},'playwright':{'type':'local','command':[str(p.parent/'playwright/node_modules/.bin/playwright-mcp')],'disabled':True},'context7':{'type':'remote','url':'https://mcp.context7.com/mcp','disabled':True}}}}
 p.write_text(json.dumps(d,indent=2)+'\n')
 PY
+# Show each write/edit as its own diff in the TUI transcript (Claude Code style),
+# instead of collapsing related tool calls into one grouped block.
+step 'Configuring OpenCode TUI (un-grouped transcript)'
+mkdir -p "$HOME/.config/opencode"
+uv run --no-project --python 3.12 python - <<'PY'
+import json, os, pathlib, shutil, time
+p=pathlib.Path.home()/'.config/opencode/cli.json'
+d=json.loads(p.read_text()) if p.exists() else {'$schema':'https://opencode.ai/v2/cli.json'}
+if p.exists(): shutil.copy2(p, p.with_name(p.name+'.bak.'+str(time.time_ns())))
+d.setdefault('$schema','https://opencode.ai/v2/cli.json')
+d.setdefault('session',{})['grouping']='none'
+t=p.with_suffix('.tmp'); t.write_text(json.dumps(d,indent=2)+'\n'); t.replace(p)
+PY
 cat > "$HOME/.local/bin/qwen-server" <<SCRIPT
 #!/bin/bash
 set -euo pipefail
