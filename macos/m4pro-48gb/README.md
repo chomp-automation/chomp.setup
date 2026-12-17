@@ -47,7 +47,7 @@ install-local-ai.sh sets up a private, local AI coding workstation: the Qwen4 35
 - **MCP tools (installed but disabled):** Serena, Playwright MCP, and Context7 (remote).
 - **Model settings:** 512K context (set for both oMLX and OpenCode), 8K max output, MTP speculative decoding on, in `~/.omlx/model_settings.json`. The existing file is backed up first. A new prompt near 100K tokens takes about 2.5 minutes to read with the Metal kernels, or about 4 to 5 without them (follow-up messages reuse the cache and start in seconds), then replies at about 60 tokens a second. Prompts near 512K are untested and expected to be very tight on 48 GB of memory; if they stall or fail, lower both limits to 262144 (256K).
 - **Launchers:** `~/.local/bin/qwen-server` and `~/.local/bin/qwen-code`.
-- **OpenCode TUI setting:** `~/.config/opencode/cli.json` gets `session.grouping: "none"` so every file write shows as its own diff in the transcript instead of being collapsed into a grouped block, plus `Ctrl+X V` bound to cycle transcript verbosity — press it to expand edit/write parts and watch the diffs stream as the code is written. An existing file is merged and backed up, not overwritten.
+- **OpenCode TUI setting:** `~/.config/opencode/cli.json` gets `session.grouping: "none"` and `session.verbosity: "high"` so every file write shows as its own expanded diff in the transcript, plus `diffs.view: "unified"` so changes stack top-to-bottom with green/red line colors instead of a side-by-side split, and `Ctrl+X V` bound to cycle transcript verbosity as a manual override. An existing file is merged and backed up, not overwritten.
 
 ## How it runs
 
